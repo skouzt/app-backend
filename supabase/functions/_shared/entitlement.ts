@@ -85,6 +85,12 @@ export function appStatus(s: PlaySub | null, now = Date.now()): string {
 
 /** The chat gate. Shape matches services/subscription_service.get_subscription_state. */
 export async function accessFor(userId: string): Promise<{ allowed: boolean; reason: string | null; plan: string | null }> {
+  // Temporary: everyone may chat until the app build with Play Billing ships, since
+  // until then nobody has a way to buy. Still bounded per account by the daily
+  // CHAT and TRANSCRIBE caps. Turn off with: supabase secrets unset FREE_ACCESS
+  // ponytail: env switch, not per-user; replace with a real free tier if one is wanted.
+  if (Deno.env.get("FREE_ACCESS") === "true") return { allowed: true, reason: null, plan: null };
+
   const s = decisive(await subscriptions(userId));
   if (!s) return { allowed: false, reason: "no_active_plan", plan: null };
   if (grants(s)) return { allowed: true, reason: null, plan: s.base_plan_id };

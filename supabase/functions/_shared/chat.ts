@@ -218,11 +218,22 @@ export async function fetchMessages(userId: string, limit: number, before: strin
 
 // ── The send path ────────────────────────────────────────────────────────────
 
-/** Persist the user's turn, get Lily's reply, persist that too. */
-export async function sendMessage(userId: string, content: string) {
+/**
+ * Persist the user's turn, get Lily's reply, persist that too.
+ *
+ * `presetReply` skips the model: the classifier uses it for off-topic requests, so
+ * the exchange still appears in the thread but costs no main LLM call.
+ */
+export async function sendMessage(userId: string, content: string, presetReply?: string) {
   const userInfo = await fetchUserInfo(userId);
   const session = await resolveSession(userId, userInfo?.timezone);
   const userMsg = await insertMessage(session.id, userId, "user", content);
+
+  if (presetReply) {
+    const reply = await insertMessage(session.id, userId, "lily", presetReply);
+    await rpc("touch_session", { p_id: session.id, p_added: 2 });
+    return { session_id: session.id, user_message: userMsg, reply };
+  }
 
   const [history, system] = await Promise.all([loadThread(session.id), buildSystemPrompt(userId, userInfo)]);
   const messages: ChatMessage[] = [

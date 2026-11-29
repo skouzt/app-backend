@@ -19,6 +19,8 @@ export const CLOSE: Limit = { burst: 10, window: 60, daily: 40 };
 export const READ: Limit = { burst: 60, window: 60, daily: 5000 };
 export const THERAPY_READ: Limit = { burst: 10, window: 60, daily: 2000 };
 export const PURCHASE: Limit = { burst: 10, window: 60, daily: 100 };
+/** Off-topic requests the classifier redirected. Past 10 a day, chat pauses until midnight UTC. */
+export const OFFTOPIC: Limit = { burst: 10, window: 300, daily: 10 };
 
 export async function enforce(userId: string, bucket: string, l: Limit): Promise<void> {
   const verdict = await rpc<string>("rate_limit_check", {

@@ -1,7 +1,8 @@
 // /api/v1/chat/* — port of api/v1/chat/messages.py. Shapes are unchanged.
 import { app, body, user } from "../app.ts";
 import { HttpError, json } from "../../_shared/http.ts";
-import { CHAT, CLOSE, READ, TRANSCRIBE } from "../../_shared/ratelimit.ts";
+import { CHAT, CLOSE, enforce, OFFTOPIC, READ, TRANSCRIBE } from "../../_shared/ratelimit.ts";
+import { classify, REDIRECT_REPLY } from "../../_shared/classifier.ts";
 import { accessFor } from "../../_shared/entitlement.ts";
 import { activeSessionId, closeActiveSession, fetchMessages, sendMessage } from "../../_shared/chat.ts";
 
@@ -20,8 +21,18 @@ app.post("/api/v1/chat/message", async (c) => {
   const access = await accessFor(userId);
   if (!access.allowed) throw new HttpError(402, { reason: access.reason, plan: access.plan });
 
+  // Off-topic requests get Lily's redirect instead of a paid reply. Repeated
+  // attempts are capped: past the daily allowance, chat pauses until midnight UTC.
+  const verdict = await classify(content);
+  let preset: string | undefined;
+  if (verdict.kind === "task") {
+    await enforce(userId, "offtopic", OFFTOPIC);
+    console.log(JSON.stringify({ fn: "api", uid: userId, event: "offtopic_redirected" }));
+    preset = REDIRECT_REPLY;
+  }
+
   try {
-    return json(await sendMessage(userId, content));
+    return json(await sendMessage(userId, content, preset));
   } catch (e) {
     throw new HttpError(503, "Lily could not reply just now", e instanceof Error ? e.message : String(e));
   }
