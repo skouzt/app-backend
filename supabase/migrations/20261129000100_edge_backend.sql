@@ -192,8 +192,9 @@ begin
   );
 end $$;
 
--- Every two minutes: the reaper caps its own run at ~100s, so consecutive runs
--- never overlap in the normal case; the leases cover the abnormal one.
+-- Every two minutes: the reaper stops starting new work after 55s and LLM calls
+-- time out at 90s, so a run ends inside the 150s wall clock and consecutive runs
+-- don't overlap in the normal case; the leases cover the abnormal one.
 select cron.schedule('lily-reaper', '*/2 * * * *', $$select public.call_scheduled('reaper')$$);
 
 -- Housekeeping, which also counts as activity for the free tier's 7-day pause —
