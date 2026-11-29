@@ -1,0 +1,11 @@
+project_id = "lily"
+
+# api: Clerk tokens, checked in code. reaper: CRON_SECRET. play-rtdn: Pub/Sub OIDC token.
+[functions.api]
+verify_jwt = false
+
+[functions.reaper]
+verify_jwt = false
+
+[functions.play-rtdn]
+verify_jwt = false
