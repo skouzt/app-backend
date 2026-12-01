@@ -13,3 +13,11 @@ Deno.test("a present aud must match", () => {
   assertEquals(audienceOk(["a", "b"], "lily"), false);
   assertEquals(audienceOk(42, "lily"), false);
 });
+
+import { issuerOf } from "../functions/_shared/auth.ts";
+const fake = (payload: unknown) => `x.${btoa(JSON.stringify(payload)).replace(/=+$/, "").replace(/\+/g, "-").replace(/\//g, "_")}.y`;
+Deno.test("issuerOf picks the verifier from the unverified iss", () => {
+  assertEquals(issuerOf(fake({ iss: "https://clerk.example.com/" })), "https://clerk.example.com");
+  assertEquals(issuerOf(fake({ iss: "https://p.supabase.co/auth/v1" })), "https://p.supabase.co/auth/v1");
+  assertEquals(issuerOf("garbage"), null);
+});

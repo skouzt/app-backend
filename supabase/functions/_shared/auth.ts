@@ -1,49 +1,66 @@
-// Clerk session verification. The app sends getToken({ template: "backend-api" });
-// identity comes from the verified token's `sub`, never from the request body.
-// Every function runs with verify_jwt = false because these are Clerk tokens, not
-// Supabase ones — this check replaces the gateway's.
+// Session verification. New builds sign in with Supabase Auth and send its access
+// token; builds already installed still send a Clerk token from the "backend-api"
+// template. Both are accepted until the Supabase build has shipped, then the Clerk
+// branch goes (ponytail: delete it and the CLERK_* secrets once old builds are gone).
+// Identity comes from the verified token's `sub`, never from the request body.
+// Every function runs with verify_jwt = false, so this check is the gate.
+import { db } from "./db.ts";
 import { createRemoteJWKSet, jwtVerify } from "./deps.ts";
 import { HttpError, type Ctx } from "./http.ts";
 
 let jwks: ReturnType<typeof createRemoteJWKSet> | null = null;
 
-function issuer(): string {
-  const iss = Deno.env.get("CLERK_JWT_ISSUER");
-  if (!iss) throw new Error("CLERK_JWT_ISSUER is not set");
-  return iss.replace(/\/$/, "");
+function clerkIssuer(): string | null {
+  return Deno.env.get("CLERK_JWT_ISSUER")?.replace(/\/$/, "") || null;
 }
 
-/** Returns the Clerk user id, or throws 401. */
+/** The token's unverified `iss`, used only to pick which verifier to run. */
+export function issuerOf(token: string): string | null {
+  try {
+    const part = token.split(".")[1];
+    const json = atob(part.replace(/-/g, "+").replace(/_/g, "/"));
+    const iss = JSON.parse(json).iss;
+    return typeof iss === "string" ? iss.replace(/\/$/, "") : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Returns the user id (Supabase auth uuid, or a Clerk id for old builds), or throws 401. */
 export async function requireUser(req: Request, ctx: Ctx): Promise<string> {
   const header = req.headers.get("authorization") ?? "";
   if (!header.startsWith("Bearer ")) throw new HttpError(401, "Invalid auth header");
   const token = header.slice(7);
 
-  jwks ??= createRemoteJWKSet(new URL(`${issuer()}/.well-known/jwks.json`));
-  const audience = Deno.env.get("CLERK_JWT_AUDIENCE");
-  if (!audience) throw new Error("CLERK_JWT_AUDIENCE is not set");
-
   try {
-    // Audience is checked separately, not passed to jwtVerify: the app's
-    // "backend-api" template issues tokens with NO aud claim, and jose rejects
-    // those outright when an audience is configured. The Python backend used
-    // python-jose, which only checks aud when the token carries one — so this
-    // port was rejecting every real user. Signature, issuer and expiry are still
-    // enforced, so only this Clerk instance's tokens are accepted.
-    const { payload } = await jwtVerify(token, jwks, {
-      issuer: issuer(),
-      algorithms: ["RS256"],
-      clockTolerance: 5,
-    });
-    if (!audienceOk(payload.aud, audience)) throw new Error(`aud mismatch: ${JSON.stringify(payload.aud)}`);
-    if (typeof payload.sub !== "string" || !payload.sub) throw new Error("no sub");
-    ctx.userId = payload.sub;
-    return payload.sub;
+    const clerk = clerkIssuer();
+    const sub = clerk && issuerOf(token) === clerk ? await verifyClerk(token, clerk) : await verifySupabase(token);
+    ctx.userId = sub;
+    return sub;
   } catch (e) {
     // The reason goes to the log only: telling a caller which part of a forged
     // token failed tells them what to fix next.
     throw new HttpError(401, "Invalid token", e instanceof Error ? e.message : String(e));
   }
+}
+
+/** Asks Supabase Auth itself, so it works whatever signing keys the project uses. */
+async function verifySupabase(token: string): Promise<string> {
+  const { data, error } = await db().auth.getUser(token);
+  if (error || !data.user) throw new Error(`supabase: ${error?.message ?? "no user"}`);
+  return data.user.id;
+}
+
+async function verifyClerk(token: string, issuer: string): Promise<string> {
+  jwks ??= createRemoteJWKSet(new URL(`${issuer}/.well-known/jwks.json`));
+  const audience = Deno.env.get("CLERK_JWT_AUDIENCE");
+  if (!audience) throw new Error("CLERK_JWT_AUDIENCE is not set");
+  // Audience checked separately: the "backend-api" template issues tokens with no
+  // aud claim, which jose would reject outright when given an audience.
+  const { payload } = await jwtVerify(token, jwks, { issuer, algorithms: ["RS256"], clockTolerance: 5 });
+  if (!audienceOk(payload.aud, audience)) throw new Error(`aud mismatch: ${JSON.stringify(payload.aud)}`);
+  if (typeof payload.sub !== "string" || !payload.sub) throw new Error("no sub");
+  return payload.sub;
 }
 
 /**

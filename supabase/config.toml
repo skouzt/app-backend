@@ -1,6 +1,6 @@
 project_id = "lily"
 
-# api: Clerk tokens, checked in code. reaper: CRON_SECRET. play-rtdn: Pub/Sub OIDC token.
+# api: Supabase Auth (and, until old builds are gone, Clerk) tokens, checked in code. reaper: CRON_SECRET. play-rtdn: Pub/Sub OIDC token.
 [functions.api]
 verify_jwt = false
 
